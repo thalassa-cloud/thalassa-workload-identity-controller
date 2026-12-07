@@ -16,7 +16,7 @@ builds:
       - arm64
 
 dockers:
-  - image_templates: ["ghcr.io/thalassa-cloud/{{ .ProjectName }}:v{{ .Version }}-amd64"]
+  - image_templates: ["ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}-amd64"]
     use: buildx
     dockerfile: Dockerfile.goreleaser
     goos: linux
@@ -29,7 +29,7 @@ dockers:
       - "--label=org.opencontainers.image.created={{ .Date }}"
       - "--label=org.opencontainers.image.url=https://github.com/thalassa-cloud/{{ .ProjectName }}"
       - "--label=org.opencontainers.image.source=https://github.com/thalassa-cloud/{{ .ProjectName }}"
-  - image_templates: ["ghcr.io/thalassa-cloud/{{ .ProjectName }}:v{{ .Version }}-arm64v8"]
+  - image_templates: ["ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}-arm64v8"]
     use: buildx
     dockerfile: Dockerfile.goreleaser
     goos: linux
@@ -44,10 +44,10 @@ dockers:
       - "--label=org.opencontainers.image.source=https://github.com/thalassa-cloud/{{ .ProjectName }}"
 
 docker_manifests:
-  - name_template: "ghcr.io/thalassa-cloud/{{ .ProjectName }}:v{{ .Version }}"
+  - name_template: "ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}"
     image_templates:
-      - "ghcr.io/thalassa-cloud/{{ .ProjectName }}:v{{ .Version }}-amd64"
-      - "ghcr.io/thalassa-cloud/{{ .ProjectName }}:v{{ .Version }}-arm64v8"
+      - "ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}-amd64"
+      - "ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}-arm64v8"
 
 docker_signs:
   - cmd: cosign
@@ -98,3 +98,77 @@ changelog:
     exclude:
       - '^Merge branch'
       - '^Merge pull request'
+
+release:
+  footer: |
+    ## OCI artifacts
+
+    All OCI artifacts use release tag `{{ .Tag }}`.
+
+    ### Container image
+
+    ```text
+    ghcr.io/thalassa-cloud/{{ .ProjectName }}:{{ .Tag }}
+    ```
+
+    The image supports `linux/amd64` and `linux/arm64`.
+
+    ### Helm charts
+
+    Install the CRDs first:
+
+    ```bash
+    helm upgrade --install {{ .ProjectName }}-crds \
+      oci://ghcr.io/thalassa-cloud/charts/{{ .ProjectName }}-crds \
+      --version {{ .Tag }} \
+      --namespace thalassa-system \
+      --create-namespace
+    ```
+
+    Install the controller:
+
+    ```bash
+    helm upgrade --install {{ .ProjectName }} \
+      oci://ghcr.io/thalassa-cloud/charts/{{ .ProjectName }} \
+      --version {{ .Tag }} \
+      --namespace thalassa-system \
+      --create-namespace
+    ```
+
+    The release workflow signs the container manifest and both Helm chart artifacts with Cosign.
+
+    ### Verify signatures
+
+    Set the trusted GitHub Actions identity:
+
+    ```bash
+    CERTIFICATE_IDENTITY="https://github.com/thalassa-cloud/thalassa-workload-identity-controller/.github/workflows/release.yml@refs/tags/{{ .Tag }}"
+    OIDC_ISSUER="https://token.actions.githubusercontent.com"
+    ```
+
+    Verify the container image:
+
+    ```bash
+    cosign verify \
+      --certificate-identity "$CERTIFICATE_IDENTITY" \
+      --certificate-oidc-issuer "$OIDC_ISSUER" \
+      ghcr.io/thalassa-cloud/thalassa-workload-identity-controller:{{ .Tag }}
+    ```
+
+    Verify the CRD chart:
+
+    ```bash
+    cosign verify \
+      --certificate-identity "$CERTIFICATE_IDENTITY" \
+      --certificate-oidc-issuer "$OIDC_ISSUER" \
+      ghcr.io/thalassa-cloud/charts/thalassa-workload-identity-controller-crds:{{ .Tag }}
+    ```
+
+    Verify the controller chart:
+
+    ```bash
+    cosign verify \
+      --certificate-identity "$CERTIFICATE_IDENTITY" \
+      --certificate-oidc-issuer "$OIDC_ISSUER" \
+      ghcr.io/thalassa-cloud/charts/thalassa-workload-identity-controller:{{ .Tag }}
+    ```
