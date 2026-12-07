@@ -1,6 +1,6 @@
 # Thalassa Workload Identity Controller
 
-> **Experimental** (`v1beta1`). APIs and behaviour may change.
+> **Experimental** (`v1beta1`). APIs and behaviour may change. Please do not use this for production
 
 Provisions Thalassa Cloud IAM (service account, federated identity, policy binding) for a Kubernetes ServiceAccount so pods can exchange a projected JWT for a Thalassa bearer token via [Workload Identity Federation](https://docs.thalassa.cloud/docs/iam/oidc/).
 
