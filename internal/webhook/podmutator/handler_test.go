@@ -17,6 +17,8 @@ import (
 	"github.com/thalassa-cloud/thalassa-workload-identity-controller/internal/wif"
 )
 
+const paymentsBindingAnnotation = `{"payments":"payments-wif"}`
+
 func TestHandlerResolvesBindingStatus(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -30,7 +32,7 @@ func TestHandlerResolvesBindingStatus(t *testing.T) {
 	}
 	pod := basePod()
 	pod.Annotations = map[string]string{
-		wif.AnnotationWIFBindings: `{"payments":"payments-wif"}`,
+		wif.AnnotationWIFBindings: paymentsBindingAnnotation,
 	}
 	response := handler.Handle(context.Background(), admissionRequest(t, pod))
 
@@ -53,7 +55,7 @@ func TestHandlerRejectsUnusableBinding(t *testing.T) {
 		{
 			name:        "wrong service account",
 			binding:     readyBinding("payments-wif", "other"),
-			annotation:  `{"payments":"payments-wif"}`,
+			annotation:  paymentsBindingAnnotation,
 			wantMessage: "targets ServiceAccount",
 		},
 		{
@@ -63,7 +65,7 @@ func TestHandlerRejectsUnusableBinding(t *testing.T) {
 				binding.Status.Phase = iamv1beta1.PhasePending
 				return binding
 			}(),
-			annotation:  `{"payments":"payments-wif"}`,
+			annotation:  paymentsBindingAnnotation,
 			wantMessage: "not Ready",
 		},
 		{

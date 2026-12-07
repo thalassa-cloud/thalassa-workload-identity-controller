@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -93,7 +94,10 @@ func (r *bindingReconciler) reconcileBinding(
 		if err := r.Client.Update(ctx, obj); err != nil {
 			return ctrl.Result{}, nil, err
 		}
-		return ctrl.Result{Requeue: true}, &bindingObserved{Phase: wif.StatusPending, Reason: "FinalizerAdded"}, nil
+		return ctrl.Result{RequeueAfter: time.Millisecond}, &bindingObserved{
+			Phase:  wif.StatusPending,
+			Reason: "FinalizerAdded",
+		}, nil
 	}
 
 	if err := validateDesired(desired); err != nil {

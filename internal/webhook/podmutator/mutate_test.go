@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	testAudience = "https://api.thalassa.cloud"
-	testOrgID    = "org-1"
-	testSAID     = "sa-1"
-	testProject  = "proj-1"
-	testAppName  = "app"
+	testAudience   = "https://api.thalassa.cloud"
+	testOrgID      = "org-1"
+	testSAID       = "sa-1"
+	testProject    = "proj-1"
+	testAppName    = "app"
+	testAuditAlias = "audit"
 )
 
 func TestOptedIn(t *testing.T) {
@@ -56,7 +57,7 @@ func TestBindingSelectionsFromPod(t *testing.T) {
 			name:       "valid and sorted",
 			annotation: `{"payments":"payments-wif","audit":"audit-wif"}`,
 			want: []BindingSelection{
-				{Alias: "audit", BindingName: "audit-wif"},
+				{Alias: testAuditAlias, BindingName: "audit-wif"},
 				{Alias: "payments", BindingName: "payments-wif"},
 			},
 		},
@@ -105,7 +106,7 @@ func TestBindingSelectionsFromPodLimitsAliases(t *testing.T) {
 
 func TestMutatePod(t *testing.T) {
 	identities := []Identity{
-		{Alias: "audit", OrganisationID: testOrgID, ServiceAccountID: "sa-audit"},
+		{Alias: testAuditAlias, OrganisationID: testOrgID, ServiceAccountID: "sa-audit"},
 		{Alias: "payments", OrganisationID: testOrgID, ServiceAccountID: testSAID, ProjectID: testProject},
 	}
 
@@ -158,7 +159,11 @@ func TestMutatePod(t *testing.T) {
 
 	t.Run("rejects incomplete identity", func(t *testing.T) {
 		pod := basePod()
-		_, err := MutatePod(pod, []Identity{{Alias: "audit", OrganisationID: testOrgID}}, testAudience)
+		_, err := MutatePod(
+			pod,
+			[]Identity{{Alias: testAuditAlias, OrganisationID: testOrgID}},
+			testAudience,
+		)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "incomplete")
 	})

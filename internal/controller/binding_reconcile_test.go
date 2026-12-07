@@ -11,6 +11,8 @@ import (
 	"github.com/thalassa-cloud/thalassa-workload-identity-controller/internal/wif"
 )
 
+const testBindingName = "binding"
+
 func TestValidateDesired(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -20,26 +22,26 @@ func TestValidateDesired(t *testing.T) {
 		{
 			name: "policy without project uses org root",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "obs-write",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: testBindingName, PolicyRef: "obs-write",
 			},
 		},
 		{
 			name: "role only ok",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", RoleRef: "reader",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: testBindingName, RoleRef: "reader",
 			},
 		},
 		{
 			name: "missing policy and role",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: testBindingName,
 			},
 			wantErr: "at least one of policyRef or roleRef",
 		},
 		{
 			name: "wildcard denied",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "*",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: testBindingName, PolicyRef: "*",
 			},
 			wantErr: "wildcard",
 		},
@@ -72,7 +74,7 @@ func TestDeleteCloudResourcesSkipsMissingIDP(t *testing.T) {
 		},
 	}
 	err := r.deleteCloudResources(context.Background(), bindingDesired{
-		Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "pol-1",
+		Namespace: "ns", ServiceAccount: "sa", BindingName: testBindingName, PolicyRef: "pol-1",
 	})
 	require.NoError(t, err)
 }

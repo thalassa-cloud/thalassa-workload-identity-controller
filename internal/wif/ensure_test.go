@@ -10,18 +10,21 @@ import (
 )
 
 const (
-	testProviderID = "idp-1"
-	testIssuer     = "https://oidc.example"
-	testClusterID  = "k8s-1"
-	testRoleID     = "role-1"
-	testRoleSlug   = "reader"
-	testSAName     = "app"
-	testNamespace  = "ns"
-	testAudience   = "https://api.thalassa.cloud"
-	testPolicySlug = "obs-write"
-	testPolicyID   = "pol-1"
-	testSubject    = "system:serviceaccount:ns:app"
-	testBinding    = "app-identity"
+	testProviderID  = "idp-1"
+	testIssuer      = "https://oidc.example"
+	testClusterID   = "k8s-1"
+	testRoleID      = "role-1"
+	testRoleSlug    = "reader"
+	testSAName      = "app"
+	testNamespace   = "ns"
+	testAudience    = "https://api.thalassa.cloud"
+	testPolicySlug  = "obs-write"
+	testPolicyID    = "pol-1"
+	testSubject     = "system:serviceaccount:ns:app"
+	testBinding     = "app-identity"
+	testManagedSAID = "sa-1"
+	testOldPolicyID = "pol-old"
+	testOldRoleID   = "role-old"
 )
 
 type fakeIAM struct {
@@ -318,7 +321,7 @@ func TestEnsureWorkloadIdentitySeparatesBindingsForOneServiceAccount(t *testing.
 func TestEnsureWorkloadIdentityRevokesPreviousAccess(t *testing.T) {
 	key := ResourceKey(testNamespace, testSAName, testBinding, testSubject, testIssuer)
 	labels := OwnershipLabels(key, testNamespace, testSAName, testBinding)
-	managedSA := iam.ServiceAccount{Identity: "sa-1", Labels: labels}
+	managedSA := iam.ServiceAccount{Identity: testManagedSAID, Labels: labels}
 	managedFI := iam.FederatedIdentity{
 		Identity:          "fi-1",
 		Name:              "wif-existing",
@@ -341,42 +344,42 @@ func TestEnsureWorkloadIdentityRevokesPreviousAccess(t *testing.T) {
 		{
 			name: "policy replacement",
 			input: EnsureInput{
-				PolicyRef: "new-policy", PreviousPolicyID: "pol-old",
+				PolicyRef: "new-policy", PreviousPolicyID: testOldPolicyID,
 			},
 			policies: []iam.IamPolicy{
-				{Identity: "pol-old", Slug: "old-policy"},
+				{Identity: testOldPolicyID, Slug: "old-policy"},
 				{Identity: "pol-new", Slug: "new-policy"},
 			},
 			policyBindings: map[string][]iam.IamPolicyBinding{
-				"pol-old": {{
+				testOldPolicyID: {{
 					Identity: "pb-old", Labels: labels,
 					ServiceAccount: &iam.ServiceAccount{Identity: managedSA.Identity},
 				}},
 			},
 			assert: func(t *testing.T, f *fakeIAM, result *EnsureResult) {
 				require.Equal(t, "pol-new", result.PolicyID)
-				require.Empty(t, f.pBindings["pol-old"])
+				require.Empty(t, f.pBindings[testOldPolicyID])
 				require.Len(t, f.pBindings["pol-new"], 1)
 			},
 		},
 		{
 			name: "role replacement",
 			input: EnsureInput{
-				RoleRef: "new-role", PreviousRoleID: "role-old",
+				RoleRef: "new-role", PreviousRoleID: testOldRoleID,
 			},
 			roles: []iam.OrganisationRole{
-				{Identity: "role-old", Slug: "old-role"},
+				{Identity: testOldRoleID, Slug: "old-role"},
 				{Identity: "role-new", Slug: "new-role"},
 			},
 			roleBindings: map[string][]iam.OrganisationRoleBinding{
-				"role-old": {{
+				testOldRoleID: {{
 					Identity: "rb-old", Labels: labels,
 					ServiceAccount: &iam.ServiceAccount{Identity: managedSA.Identity},
 				}},
 			},
 			assert: func(t *testing.T, f *fakeIAM, result *EnsureResult) {
 				require.Equal(t, "role-new", result.RoleID)
-				require.Empty(t, f.bindings["role-old"])
+				require.Empty(t, f.bindings[testOldRoleID])
 				require.Len(t, f.bindings["role-new"], 1)
 			},
 		},
@@ -476,7 +479,7 @@ func TestEnsureUpdatesFederatedIdentity(t *testing.T) {
 	labels := OwnershipLabels(key, testNamespace, testSAName, testBinding)
 	f := &fakeIAM{
 		providers: []iam.FederatedIdentityProvider{testProvider()},
-		sas:       []iam.ServiceAccount{{Identity: "sa-1", Labels: labels}},
+		sas:       []iam.ServiceAccount{{Identity: testManagedSAID, Labels: labels}},
 		fis: []iam.FederatedIdentity{{
 			Identity: "fi-1", Name: "old", Description: "old", Labels: labels,
 			ProviderSubject:   testSubject,
@@ -485,8 +488,12 @@ func TestEnsureUpdatesFederatedIdentity(t *testing.T) {
 			TrustedAudiences:  []string{testAudience},
 			AudienceMatchMode: iam.AudienceMatchModeAny,
 		}},
-		roles:    []iam.OrganisationRole{{Identity: testRoleID, Slug: testRoleSlug}},
-		bindings: map[string][]iam.OrganisationRoleBinding{testRoleID: {{Identity: "rb-1", ServiceAccount: &iam.ServiceAccount{Identity: "sa-1"}, Labels: labels}}},
+		roles: []iam.OrganisationRole{{Identity: testRoleID, Slug: testRoleSlug}},
+		bindings: map[string][]iam.OrganisationRoleBinding{testRoleID: {{
+			Identity:       "rb-1",
+			ServiceAccount: &iam.ServiceAccount{Identity: testManagedSAID},
+			Labels:         labels,
+		}}},
 	}
 	_, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,

@@ -93,7 +93,7 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		if err := r.Update(ctx, &sa); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{RequeueAfter: time.Millisecond}, nil
 	}
 
 	role := strings.TrimSpace(sa.Annotations[wif.AnnotationRole])
