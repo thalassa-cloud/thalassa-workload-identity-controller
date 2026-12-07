@@ -24,9 +24,11 @@ import (
 type bindingDesired struct {
 	Namespace         string
 	ServiceAccount    string
+	BindingName       string
 	PolicyRef         string
 	PolicyID          string // resolved identity from status; preferred on delete
 	RoleRef           string
+	RoleID            string // resolved identity from status; preferred on delete
 	Scopes            []string
 	NameOverride      string
 	DeleteResources   bool
@@ -40,6 +42,7 @@ type bindingObserved struct {
 	FederatedIdentityID string
 	ProviderID          string
 	PolicyID            string
+	RoleID              string
 	OrganisationID      string
 	ProjectID           string
 	Ready               bool
@@ -65,16 +68,6 @@ func (r *bindingReconciler) reconcileBinding(
 	if !obj.GetDeletionTimestamp().IsZero() {
 		if !hasFinalizer {
 			return ctrl.Result{}, nil, nil
-		}
-		if err := r.clearServiceAccountIdentityAnnotations(ctx, desired.Namespace, desired.ServiceAccount); err != nil {
-			logger.Error(err, "failed to clear ServiceAccount WIF identity annotations")
-			obs := &bindingObserved{
-				Phase:   wif.StatusError,
-				Ready:   false,
-				Reason:  "CleanupFailed",
-				Message: err.Error(),
-			}
-			return ctrl.Result{}, obs, err
 		}
 		if desired.DeleteResources {
 			if err := r.deleteCloudResources(ctx, desired); err != nil {
@@ -148,8 +141,11 @@ func (r *bindingReconciler) reconcileBinding(
 	result, err := wif.EnsureWorkloadIdentity(ctx, r.IAM, wif.EnsureInput{
 		Namespace:        desired.Namespace,
 		ServiceAccount:   desired.ServiceAccount,
+		BindingName:      desired.BindingName,
 		RoleRef:          desired.RoleRef,
 		PolicyRef:        desired.PolicyRef,
+		PreviousRoleID:   desired.RoleID,
+		PreviousPolicyID: desired.PolicyID,
 		NameOverride:     desired.NameOverride,
 		Scopes:           scopes,
 		TrustedAudiences: r.Config.TrustedAudiences,
@@ -190,20 +186,11 @@ func (r *bindingReconciler) reconcileBinding(
 			}, err
 		}
 	}
-	if err := r.annotateServiceAccountIdentity(ctx, &sa, result.ServiceAccountID, orgID, projectID); err != nil {
-		logger.Error(err, "failed to annotate ServiceAccount with WIF identity")
-		return ctrl.Result{}, &bindingObserved{
-			Phase:   wif.StatusError,
-			Ready:   false,
-			Reason:  "ServiceAccountAnnotateFailed",
-			Message: err.Error(),
-		}, err
-	}
-
 	logger.Info("workload identity ready",
 		"thalassaServiceAccount", result.ServiceAccountID,
 		"federatedIdentity", result.FederatedIdentityID,
 		"policy", result.PolicyID,
+		"role", result.RoleID,
 	)
 	return ctrl.Result{}, &bindingObserved{
 		Phase:               wif.StatusReady,
@@ -214,6 +201,7 @@ func (r *bindingReconciler) reconcileBinding(
 		FederatedIdentityID: result.FederatedIdentityID,
 		ProviderID:          result.ProviderID,
 		PolicyID:            result.PolicyID,
+		RoleID:              result.RoleID,
 		OrganisationID:      orgID,
 		ProjectID:           projectID,
 	}, nil
@@ -232,7 +220,7 @@ func (r *bindingReconciler) syncIdentityConfigMap(
 
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      IdentityConfigMapName(desired.ServiceAccount),
+			Name:      IdentityConfigMapName(desired.BindingName),
 			Namespace: desired.Namespace,
 		},
 	}
@@ -248,69 +236,17 @@ func (r *bindingReconciler) syncIdentityConfigMap(
 		cm.Labels[wif.LabelManagedBy] = wif.ValueManagedBy
 		cm.Labels[wif.LabelK8sNamespace] = desired.Namespace
 		cm.Labels[wif.LabelK8sServiceAccount] = desired.ServiceAccount
+		cm.Labels[wif.LabelK8sBinding] = desired.BindingName
 		cm.Data = data
 		return nil
 	})
 	return err
 }
 
-func (r *bindingReconciler) annotateServiceAccountIdentity(
-	ctx context.Context,
-	sa *corev1.ServiceAccount,
-	serviceAccountID, organisationID, projectID string,
-) error {
-	var latest corev1.ServiceAccount
-	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: sa.Namespace, Name: sa.Name}, &latest); err != nil {
-		return err
-	}
-	if latest.Annotations == nil {
-		latest.Annotations = map[string]string{}
-	}
-	latest.Annotations[wif.AnnotationServiceAccountID] = serviceAccountID
-	latest.Annotations[wif.AnnotationOrganisationID] = organisationID
-	if projectID != "" {
-		latest.Annotations[wif.AnnotationProjectID] = projectID
-	} else {
-		delete(latest.Annotations, wif.AnnotationProjectID)
-	}
-	return r.Client.Update(ctx, &latest)
-}
-
-func (r *bindingReconciler) clearServiceAccountIdentityAnnotations(ctx context.Context, namespace, name string) error {
-	var sa corev1.ServiceAccount
-	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, &sa); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if sa.Annotations == nil {
-		return nil
-	}
-	keys := []string{
-		wif.AnnotationServiceAccountID,
-		wif.AnnotationOrganisationID,
-		wif.AnnotationProjectID,
-		wif.AnnotationFederatedIdentityID,
-		wif.AnnotationProviderID,
-		wif.AnnotationPolicyID,
-	}
-	changed := false
-	for _, k := range keys {
-		if _, ok := sa.Annotations[k]; ok {
-			delete(sa.Annotations, k)
-			changed = true
-		}
-	}
-	if !changed {
-		return nil
-	}
-	return r.Client.Update(ctx, &sa)
-}
-
 func validateDesired(d bindingDesired) error {
-	if strings.TrimSpace(d.Namespace) == "" || strings.TrimSpace(d.ServiceAccount) == "" {
-		return fmt.Errorf("service account namespace and name are required")
+	if strings.TrimSpace(d.Namespace) == "" || strings.TrimSpace(d.ServiceAccount) == "" ||
+		strings.TrimSpace(d.BindingName) == "" {
+		return fmt.Errorf("binding, service account namespace, and service account name are required")
 	}
 	role := strings.TrimSpace(d.RoleRef)
 	policy := strings.TrimSpace(d.PolicyRef)
@@ -353,7 +289,16 @@ func (r *bindingReconciler) deleteCloudResources(ctx context.Context, desired bi
 	if policyRef == "" {
 		policyRef = desired.PolicyRef
 	}
-	return wif.DeleteWorkloadIdentity(ctx, r.IAM, desired.Namespace, desired.ServiceAccount, issuer, desired.RoleRef, policyRef)
+	return wif.DeleteWorkloadIdentity(
+		ctx,
+		r.IAM,
+		desired.Namespace,
+		desired.ServiceAccount,
+		desired.BindingName,
+		issuer,
+		desired.RoleRef,
+		policyRef,
+	)
 }
 
 func setReadyCondition(conditions []metav1.Condition, obs *bindingObserved, generation int64, now metav1.Time) []metav1.Condition {

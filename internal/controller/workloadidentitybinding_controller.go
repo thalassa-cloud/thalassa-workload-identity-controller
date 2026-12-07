@@ -46,19 +46,22 @@ func (r *WorkloadIdentityBindingReconciler) Reconcile(ctx context.Context, req c
 		return ctrl.Result{}, nil
 	}
 
+	hasFinalizer := controllerutil.ContainsFinalizer(&binding, wif.BindingFinalizerName)
+
 	br := &bindingReconciler{Client: r.Client, Scheme: r.Scheme, IAM: r.IAM, Config: r.Config}
 	desired := bindingDesired{
 		Namespace:         binding.Namespace,
 		ServiceAccount:    binding.ServiceAccountName,
+		BindingName:       binding.Name,
 		PolicyRef:         binding.PolicyRef,
 		PolicyID:          binding.Status.PolicyID,
 		RoleRef:           binding.RoleRef,
+		RoleID:            binding.Status.RoleID,
 		Scopes:            binding.Scopes,
 		NameOverride:      binding.NameOverride,
 		DeleteResources:   binding.DeleteResources,
 		IdentityConfigMap: binding.IdentityConfigMap,
 	}
-	hasFinalizer := controllerutil.ContainsFinalizer(&binding, wif.BindingFinalizerName)
 	result, obs, err := br.reconcileBinding(ctx, &binding, desired, hasFinalizer)
 	if obs != nil {
 		if statusErr := r.patchStatus(ctx, &binding, obs); statusErr != nil && err == nil {
@@ -82,6 +85,7 @@ func (r *WorkloadIdentityBindingReconciler) patchStatus(ctx context.Context, bin
 		latest.Status.FederatedIdentityID = obs.FederatedIdentityID
 		latest.Status.ProviderID = obs.ProviderID
 		latest.Status.PolicyID = obs.PolicyID
+		latest.Status.RoleID = obs.RoleID
 		latest.Status.OrganisationID = obs.OrganisationID
 		latest.Status.ProjectID = obs.ProjectID
 	}

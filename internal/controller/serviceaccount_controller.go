@@ -29,6 +29,8 @@ type ServiceAccountReconciler struct {
 	Now    func() time.Time
 }
 
+const serviceAccountAnnotationBindingName = "serviceaccount-annotations"
+
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups="",resources=serviceaccounts/finalizers,verbs=update
 
@@ -118,8 +120,11 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	result, err := wif.EnsureWorkloadIdentity(ctx, r.IAM, wif.EnsureInput{
 		Namespace:        sa.Namespace,
 		ServiceAccount:   sa.Name,
+		BindingName:      serviceAccountAnnotationBindingName,
 		RoleRef:          role,
 		PolicyRef:        policy,
+		PreviousRoleID:   sa.Annotations[wif.AnnotationRoleID],
+		PreviousPolicyID: sa.Annotations[wif.AnnotationPolicyID],
 		NameOverride:     sa.Annotations[wif.AnnotationName],
 		Scopes:           scopes,
 		TrustedAudiences: r.Config.TrustedAudiences,
@@ -146,6 +151,7 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		"thalassaServiceAccount", result.ServiceAccountID,
 		"federatedIdentity", result.FederatedIdentityID,
 		"policy", result.PolicyID,
+		"role", result.RoleID,
 	)
 	return ctrl.Result{}, nil
 }
@@ -164,14 +170,26 @@ func (r *ServiceAccountReconciler) deleteCloudResources(ctx context.Context, sa 
 	}
 	role, policy := "", ""
 	if sa.Annotations != nil {
-		role = sa.Annotations[wif.AnnotationRole]
+		role = sa.Annotations[wif.AnnotationRoleID]
+		if role == "" {
+			role = sa.Annotations[wif.AnnotationRole]
+		}
 		// Prefer resolved policy identity from status annotation.
 		policy = sa.Annotations[wif.AnnotationPolicyID]
 		if policy == "" {
 			policy = sa.Annotations[wif.AnnotationPolicy]
 		}
 	}
-	return wif.DeleteWorkloadIdentity(ctx, r.IAM, sa.Namespace, sa.Name, issuer, role, policy)
+	return wif.DeleteWorkloadIdentity(
+		ctx,
+		r.IAM,
+		sa.Namespace,
+		sa.Name,
+		serviceAccountAnnotationBindingName,
+		issuer,
+		role,
+		policy,
+	)
 }
 
 func (r *ServiceAccountReconciler) patchStatus(ctx context.Context, sa *corev1.ServiceAccount, status, lastErr string, result *wif.EnsureResult) error {
@@ -202,6 +220,11 @@ func (r *ServiceAccountReconciler) patchStatus(ctx context.Context, sa *corev1.S
 			latest.Annotations[wif.AnnotationPolicyID] = result.PolicyID
 		} else {
 			delete(latest.Annotations, wif.AnnotationPolicyID)
+		}
+		if result.RoleID != "" {
+			latest.Annotations[wif.AnnotationRoleID] = result.RoleID
+		} else {
+			delete(latest.Annotations, wif.AnnotationRoleID)
 		}
 	}
 	return r.Update(ctx, &latest)

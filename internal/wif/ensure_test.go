@@ -21,6 +21,7 @@ const (
 	testPolicySlug = "obs-write"
 	testPolicyID   = "pol-1"
 	testSubject    = "system:serviceaccount:ns:app"
+	testBinding    = "app-identity"
 )
 
 type fakeIAM struct {
@@ -49,7 +50,11 @@ func (f *fakeIAM) ListServiceAccounts(context.Context, *iam.ListServiceAccountsR
 }
 func (f *fakeIAM) CreateServiceAccount(_ context.Context, create iam.CreateServiceAccountRequest) (*iam.ServiceAccount, error) {
 	f.createSACalls++
-	sa := iam.ServiceAccount{Identity: "sa-new", Name: create.Name, Labels: create.Labels, Annotations: create.Annotations}
+	identity := "sa-new"
+	if f.createSACalls > 1 {
+		identity = "sa-new-2"
+	}
+	sa := iam.ServiceAccount{Identity: identity, Name: create.Name, Labels: create.Labels, Annotations: create.Annotations}
 	f.sas = append(f.sas, sa)
 	return &sa, nil
 }
@@ -69,8 +74,12 @@ func (f *fakeIAM) ListFederatedIdentities(context.Context, *iam.ListFederatedIde
 }
 func (f *fakeIAM) CreateFederatedIdentity(_ context.Context, create iam.CreateFederatedIdentityRequest) (*iam.FederatedIdentity, error) {
 	f.createFICalls++
+	identity := "fi-new"
+	if f.createFICalls > 1 {
+		identity = "fi-new-2"
+	}
 	fi := iam.FederatedIdentity{
-		Identity:          "fi-new",
+		Identity:          identity,
 		Name:              create.Name,
 		Description:       create.Description,
 		Labels:            create.Labels,
@@ -159,7 +168,11 @@ func (f *fakeIAM) ListIamPolicyBindings(_ context.Context, policyIdentity string
 }
 func (f *fakeIAM) CreateIamPolicyBinding(_ context.Context, policyIdentity string, create iam.CreateIamPolicyBindingRequest) (*iam.IamPolicyBinding, error) {
 	f.createPBCalls++
-	b := iam.IamPolicyBinding{Identity: "pb-new", Name: create.Name, Labels: create.Labels}
+	identity := "pb-new"
+	if f.createPBCalls > 1 {
+		identity = "pb-new-2"
+	}
+	b := iam.IamPolicyBinding{Identity: identity, Name: create.Name, Labels: create.Labels}
 	if create.ServiceAccountIdentity != nil {
 		b.ServiceAccount = &iam.ServiceAccount{Identity: *create.ServiceAccountIdentity}
 	}
@@ -197,6 +210,7 @@ func TestEnsureWorkloadIdentityCreates(t *testing.T) {
 	res, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		RoleRef:          testRoleSlug,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
 		TrustedAudiences: []string{testAudience},
@@ -214,6 +228,7 @@ func TestEnsureWorkloadIdentityCreates(t *testing.T) {
 	_, err = EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		RoleRef:          testRoleSlug,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
 		TrustedAudiences: []string{testAudience},
@@ -234,6 +249,7 @@ func TestEnsureWorkloadIdentityWithPolicy(t *testing.T) {
 	res, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		PolicyRef:        testPolicySlug,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
 		TrustedAudiences: []string{testAudience},
@@ -247,6 +263,7 @@ func TestEnsureWorkloadIdentityWithPolicy(t *testing.T) {
 	_, err = EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		PolicyRef:        testPolicySlug,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
 		TrustedAudiences: []string{testAudience},
@@ -254,6 +271,146 @@ func TestEnsureWorkloadIdentityWithPolicy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, f.createPBCalls)
+}
+
+func TestEnsureWorkloadIdentitySeparatesBindingsForOneServiceAccount(t *testing.T) {
+	f := &fakeIAM{
+		providers: []iam.FederatedIdentityProvider{testProvider()},
+		policies:  []iam.IamPolicy{{Identity: testPolicyID, Slug: testPolicySlug}},
+		pBindings: map[string][]iam.IamPolicyBinding{},
+	}
+	for _, bindingName := range []string{"audit", "payments"} {
+		result, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
+			Namespace:        testNamespace,
+			ServiceAccount:   testSAName,
+			BindingName:      bindingName,
+			PolicyRef:        testPolicySlug,
+			Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
+			TrustedAudiences: []string{testAudience},
+			ClusterIdentity:  testClusterID,
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, result.ServiceAccountID)
+	}
+	require.Equal(t, 2, f.createSACalls)
+	require.Equal(t, 2, f.createFICalls)
+	require.Equal(t, 2, f.createPBCalls)
+	require.NotEqual(t, f.sas[0].Labels[LabelWIFKey], f.sas[1].Labels[LabelWIFKey])
+
+	err := DeleteWorkloadIdentity(
+		context.Background(),
+		f,
+		testNamespace,
+		testSAName,
+		"audit",
+		testIssuer,
+		"",
+		testPolicyID,
+	)
+	require.NoError(t, err)
+	require.Len(t, f.sas, 1)
+	require.Equal(t, "payments", f.sas[0].Labels[LabelK8sBinding])
+	require.Len(t, f.fis, 1)
+	require.Equal(t, "payments", f.fis[0].Labels[LabelK8sBinding])
+	require.Len(t, f.pBindings[testPolicyID], 1)
+}
+
+func TestEnsureWorkloadIdentityRevokesPreviousAccess(t *testing.T) {
+	key := ResourceKey(testNamespace, testSAName, testBinding, testSubject, testIssuer)
+	labels := OwnershipLabels(key, testNamespace, testSAName, testBinding)
+	managedSA := iam.ServiceAccount{Identity: "sa-1", Labels: labels}
+	managedFI := iam.FederatedIdentity{
+		Identity:          "fi-1",
+		Name:              "wif-existing",
+		Labels:            labels,
+		ProviderSubject:   testSubject,
+		AllowedScopes:     []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
+		TrustedAudiences:  []string{testAudience},
+		AudienceMatchMode: iam.AudienceMatchModeAny,
+	}
+
+	tests := []struct {
+		name           string
+		input          EnsureInput
+		roles          []iam.OrganisationRole
+		policies       []iam.IamPolicy
+		roleBindings   map[string][]iam.OrganisationRoleBinding
+		policyBindings map[string][]iam.IamPolicyBinding
+		assert         func(*testing.T, *fakeIAM, *EnsureResult)
+	}{
+		{
+			name: "policy replacement",
+			input: EnsureInput{
+				PolicyRef: "new-policy", PreviousPolicyID: "pol-old",
+			},
+			policies: []iam.IamPolicy{
+				{Identity: "pol-old", Slug: "old-policy"},
+				{Identity: "pol-new", Slug: "new-policy"},
+			},
+			policyBindings: map[string][]iam.IamPolicyBinding{
+				"pol-old": {{
+					Identity: "pb-old", Labels: labels,
+					ServiceAccount: &iam.ServiceAccount{Identity: managedSA.Identity},
+				}},
+			},
+			assert: func(t *testing.T, f *fakeIAM, result *EnsureResult) {
+				require.Equal(t, "pol-new", result.PolicyID)
+				require.Empty(t, f.pBindings["pol-old"])
+				require.Len(t, f.pBindings["pol-new"], 1)
+			},
+		},
+		{
+			name: "role replacement",
+			input: EnsureInput{
+				RoleRef: "new-role", PreviousRoleID: "role-old",
+			},
+			roles: []iam.OrganisationRole{
+				{Identity: "role-old", Slug: "old-role"},
+				{Identity: "role-new", Slug: "new-role"},
+			},
+			roleBindings: map[string][]iam.OrganisationRoleBinding{
+				"role-old": {{
+					Identity: "rb-old", Labels: labels,
+					ServiceAccount: &iam.ServiceAccount{Identity: managedSA.Identity},
+				}},
+			},
+			assert: func(t *testing.T, f *fakeIAM, result *EnsureResult) {
+				require.Equal(t, "role-new", result.RoleID)
+				require.Empty(t, f.bindings["role-old"])
+				require.Len(t, f.bindings["role-new"], 1)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeIAM{
+				providers: []iam.FederatedIdentityProvider{testProvider()},
+				sas:       []iam.ServiceAccount{managedSA},
+				fis:       []iam.FederatedIdentity{managedFI},
+				roles:     tt.roles,
+				policies:  tt.policies,
+				bindings:  tt.roleBindings,
+				pBindings: tt.policyBindings,
+			}
+			if f.bindings == nil {
+				f.bindings = map[string][]iam.OrganisationRoleBinding{}
+			}
+			if f.pBindings == nil {
+				f.pBindings = map[string][]iam.IamPolicyBinding{}
+			}
+			tt.input.Namespace = testNamespace
+			tt.input.ServiceAccount = testSAName
+			tt.input.BindingName = testBinding
+			tt.input.Scopes = []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead}
+			tt.input.TrustedAudiences = []string{testAudience}
+			tt.input.ClusterIdentity = testClusterID
+
+			result, err := EnsureWorkloadIdentity(context.Background(), f, tt.input)
+			require.NoError(t, err)
+			tt.assert(t, f, result)
+		})
+	}
 }
 
 func TestEnsurePolicyAllowlist(t *testing.T) {
@@ -265,6 +422,7 @@ func TestEnsurePolicyAllowlist(t *testing.T) {
 	_, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		PolicyRef:        testPolicySlug,
 		AllowedPolicies:  []string{"other-policy"},
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
@@ -278,6 +436,7 @@ func TestEnsurePolicyAllowlist(t *testing.T) {
 	res, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		PolicyRef:        testPolicySlug,
 		AllowedPolicies:  []string{testPolicyID},
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
@@ -295,6 +454,7 @@ func TestEnsureRequiresPolicyOrRole(t *testing.T) {
 	_, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead},
 		TrustedAudiences: []string{testAudience},
 		ClusterIdentity:  testClusterID,
@@ -312,8 +472,8 @@ func TestFindProviderNotReady(t *testing.T) {
 }
 
 func TestEnsureUpdatesFederatedIdentity(t *testing.T) {
-	key := ResourceKey(testNamespace, testSAName, testSubject, testIssuer)
-	labels := OwnershipLabels(key, testNamespace, testSAName)
+	key := ResourceKey(testNamespace, testSAName, testBinding, testSubject, testIssuer)
+	labels := OwnershipLabels(key, testNamespace, testSAName, testBinding)
 	f := &fakeIAM{
 		providers: []iam.FederatedIdentityProvider{testProvider()},
 		sas:       []iam.ServiceAccount{{Identity: "sa-1", Labels: labels}},
@@ -331,6 +491,7 @@ func TestEnsureUpdatesFederatedIdentity(t *testing.T) {
 	_, err := EnsureWorkloadIdentity(context.Background(), f, EnsureInput{
 		Namespace:        testNamespace,
 		ServiceAccount:   testSAName,
+		BindingName:      testBinding,
 		RoleRef:          testRoleSlug,
 		Scopes:           []iam.AccessCredentialsScope{iam.AccessCredentialsScopeAPIRead, iam.AccessCredentialsScopeAPIWrite},
 		TrustedAudiences: []string{testAudience},

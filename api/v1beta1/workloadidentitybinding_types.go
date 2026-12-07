@@ -62,7 +62,7 @@ type WorkloadIdentityBinding struct {
 	// +optional
 	DeleteResources bool `json:"deleteResources,omitempty"`
 
-	// IdentityConfigMap, when true, syncs ConfigMap wif-<serviceAccountName> with
+	// IdentityConfigMap, when true, syncs ConfigMap wif-<bindingName> with
 	// organisation-id / service-account-id (and project-id when configured) for pod mounts.
 	// Can also be enabled cluster-wide with --enable-identity-configmap.
 	// +optional
@@ -95,6 +95,11 @@ type WorkloadIdentityBindingStatus struct {
 	// Prefer this value over policyRef for lookups and cleanup.
 	// +optional
 	PolicyID string `json:"policyID,omitempty"`
+
+	// RoleID is the resolved Thalassa organisation role identity.
+	// It is used to revoke the previous role binding when roleRef changes.
+	// +optional
+	RoleID string `json:"roleID,omitempty"`
 
 	// OrganisationID is the Thalassa organisation used for OIDC token exchange.
 	// +optional

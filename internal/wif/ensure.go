@@ -40,8 +40,11 @@ type IAMClient interface {
 type EnsureInput struct {
 	Namespace        string
 	ServiceAccount   string
+	BindingName      string
 	RoleRef          string // optional organisation role
 	PolicyRef        string // optional IAM policy (preferred)
+	PreviousRoleID   string // stable identity from the previous successful reconcile
+	PreviousPolicyID string // stable identity from the previous successful reconcile
 	NameOverride     string
 	Scopes           []iam.AccessCredentialsScope
 	TrustedAudiences []string
@@ -56,6 +59,7 @@ type EnsureResult struct {
 	ServiceAccountID    string
 	FederatedIdentityID string
 	PolicyID            string
+	RoleID              string
 	Issuer              string
 	Subject             string
 	Key                 string
@@ -107,6 +111,30 @@ func EnsureWorkloadIdentity(ctx context.Context, c IAMClient, in EnsureInput) (*
 		return nil, err
 	}
 
+	var desiredPolicy *iam.IamPolicy
+	if policyRef := strings.TrimSpace(in.PolicyRef); policyRef != "" {
+		policy, err := resolveIamPolicy(ctx, c, policyRef)
+		if err != nil {
+			return nil, err
+		}
+		if err := config.CheckRefAllowlist("policy", policyRef, in.AllowedPolicies, policy.Identity, policy.Slug, policy.Name); err != nil {
+			return nil, err
+		}
+		desiredPolicy = policy
+	}
+
+	var desiredRole *iam.OrganisationRole
+	if roleRef := strings.TrimSpace(in.RoleRef); roleRef != "" {
+		role, err := resolveOrganisationRole(ctx, c, roleRef)
+		if err != nil {
+			return nil, err
+		}
+		if err := config.CheckRefAllowlist("role", roleRef, in.AllowedRoles, role.Identity, role.Slug, role.Name); err != nil {
+			return nil, err
+		}
+		desiredRole = role
+	}
+
 	provider, err := FindProviderByClusterID(ctx, c, in.ClusterIdentity)
 	if err != nil {
 		return nil, err
@@ -120,9 +148,9 @@ func EnsureWorkloadIdentity(ctx context.Context, c IAMClient, in EnsureInput) (*
 	if err != nil {
 		return nil, err
 	}
-	key := ResourceKey(in.Namespace, in.ServiceAccount, subject, issuer)
+	key := ResourceKey(in.Namespace, in.ServiceAccount, in.BindingName, subject, issuer)
 	saName, fiName := DefaultResourceNames(key, in.NameOverride)
-	labels := OwnershipLabels(key, in.Namespace, in.ServiceAccount)
+	labels := OwnershipLabels(key, in.Namespace, in.ServiceAccount, in.BindingName)
 
 	sa, err := ensureServiceAccount(ctx, c, saName, subject, in.Namespace, in.ServiceAccount, labels)
 	if err != nil {
@@ -143,31 +171,31 @@ func EnsureWorkloadIdentity(ctx context.Context, c IAMClient, in EnsureInput) (*
 		Key:                 key,
 	}
 
-	if policyRef := strings.TrimSpace(in.PolicyRef); policyRef != "" {
-		policy, err := resolveIamPolicy(ctx, c, policyRef)
-		if err != nil {
-			return nil, err
-		}
-		if err := config.CheckRefAllowlist("policy", policyRef, in.AllowedPolicies, policy.Identity, policy.Slug, policy.Name); err != nil {
-			return nil, err
-		}
-		if err := ensurePolicyBinding(ctx, c, policy, sa, key, labels); err != nil {
+	if desiredPolicy != nil {
+		if err := ensurePolicyBinding(ctx, c, desiredPolicy, sa, key, labels); err != nil {
 			return nil, err
 		}
 		// Always persist the stable identity (never slug/name) in the result.
-		result.PolicyID = policy.Identity
+		result.PolicyID = desiredPolicy.Identity
 	}
 
-	if roleRef := strings.TrimSpace(in.RoleRef); roleRef != "" {
-		role, err := resolveOrganisationRole(ctx, c, roleRef)
-		if err != nil {
+	if desiredRole != nil {
+		if err := ensureRoleBinding(ctx, c, desiredRole, sa, key, labels); err != nil {
 			return nil, err
 		}
-		if err := config.CheckRefAllowlist("role", roleRef, in.AllowedRoles, role.Identity, role.Slug, role.Name); err != nil {
-			return nil, err
+		result.RoleID = desiredRole.Identity
+	}
+
+	previousPolicyID := strings.TrimSpace(in.PreviousPolicyID)
+	if previousPolicyID != "" && previousPolicyID != result.PolicyID {
+		if err := deletePolicyBindingForSA(ctx, c, previousPolicyID, sa.Identity); err != nil {
+			return nil, fmt.Errorf("revoke previous policy binding: %w", err)
 		}
-		if err := ensureRoleBinding(ctx, c, role, sa, key, labels); err != nil {
-			return nil, err
+	}
+	previousRoleID := strings.TrimSpace(in.PreviousRoleID)
+	if previousRoleID != "" && previousRoleID != result.RoleID {
+		if err := deleteRoleBindingForSA(ctx, c, previousRoleID, sa.Identity); err != nil {
+			return nil, fmt.Errorf("revoke previous role binding: %w", err)
 		}
 	}
 
@@ -175,13 +203,13 @@ func EnsureWorkloadIdentity(ctx context.Context, c IAMClient, in EnsureInput) (*
 }
 
 // DeleteWorkloadIdentity removes controller-owned FI, bindings, and SA when present.
-func DeleteWorkloadIdentity(ctx context.Context, c IAMClient, namespace, saName, issuer, roleRef, policyRef string) error {
+func DeleteWorkloadIdentity(ctx context.Context, c IAMClient, namespace, saName, bindingName, issuer, roleRef, policyRef string) error {
 	subject, err := BuildKubernetesSubject(namespace, saName)
 	if err != nil {
 		return err
 	}
-	key := ResourceKey(namespace, saName, subject, issuer)
-	want := OwnershipLabels(key, namespace, saName)
+	key := ResourceKey(namespace, saName, bindingName, subject, issuer)
+	want := OwnershipLabels(key, namespace, saName, bindingName)
 
 	fi, err := findByLabelsFI(ctx, c, want)
 	if err != nil {
@@ -224,6 +252,9 @@ func DeleteWorkloadIdentity(ctx context.Context, c IAMClient, namespace, saName,
 func validateEnsureInput(in EnsureInput) error {
 	if strings.TrimSpace(in.Namespace) == "" || strings.TrimSpace(in.ServiceAccount) == "" {
 		return fmt.Errorf("kubernetes namespace and service account are required")
+	}
+	if strings.TrimSpace(in.BindingName) == "" {
+		return fmt.Errorf("workload identity binding name is required")
 	}
 	role := strings.TrimSpace(in.RoleRef)
 	policy := strings.TrimSpace(in.PolicyRef)

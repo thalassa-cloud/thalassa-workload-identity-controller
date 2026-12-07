@@ -20,26 +20,26 @@ func TestValidateDesired(t *testing.T) {
 		{
 			name: "policy without project uses org root",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", PolicyRef: "obs-write",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "obs-write",
 			},
 		},
 		{
 			name: "role only ok",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", RoleRef: "reader",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", RoleRef: "reader",
 			},
 		},
 		{
 			name: "missing policy and role",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding",
 			},
 			wantErr: "at least one of policyRef or roleRef",
 		},
 		{
 			name: "wildcard denied",
 			desired: bindingDesired{
-				Namespace: "ns", ServiceAccount: "sa", PolicyRef: "*",
+				Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "*",
 			},
 			wantErr: "wildcard",
 		},
@@ -72,7 +72,7 @@ func TestDeleteCloudResourcesSkipsMissingIDP(t *testing.T) {
 		},
 	}
 	err := r.deleteCloudResources(context.Background(), bindingDesired{
-		Namespace: "ns", ServiceAccount: "sa", PolicyRef: "pol-1",
+		Namespace: "ns", ServiceAccount: "sa", BindingName: "binding", PolicyRef: "pol-1",
 	})
 	require.NoError(t, err)
 }

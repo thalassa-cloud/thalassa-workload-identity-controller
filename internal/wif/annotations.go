@@ -14,6 +14,7 @@ const (
 	AnnotationFederatedIdentityID = "thalassa.cloud/wif.federated-identity-id"
 	AnnotationProviderID          = "thalassa.cloud/wif.provider-id"
 	AnnotationPolicyID            = "thalassa.cloud/wif.policy-id"
+	AnnotationRoleID              = "thalassa.cloud/wif.role-id"
 	AnnotationOrganisationID      = "thalassa.cloud/wif.organisation-id"
 	AnnotationProjectID           = "thalassa.cloud/wif.project-id"
 	AnnotationLastError           = "thalassa.cloud/wif.last-error"
@@ -30,24 +31,16 @@ const (
 
 // Pod opt-in label for the mutating webhook.
 const (
-	LabelWIFUse      = "thalassa.cloud/wif.use"
-	LabelWIFUseValue = "true"
-)
-
-// Env vars injected by the pod mutator webhook.
-const (
-	EnvOrganisationID   = "THALASSA_ORGANISATION_ID"
-	EnvServiceAccountID = "THALASSA_SERVICE_ACCOUNT_ID"
-	EnvProjectID        = "THALASSA_PROJECT_ID"
-	EnvSubjectTokenFile = "THALASSA_SUBJECT_TOKEN_FILE"
+	LabelWIFUse           = "thalassa.cloud/wif.use"
+	LabelWIFUseValue      = "true"
+	AnnotationWIFBindings = "thalassa.cloud/wif.bindings"
 )
 
 // Projected volume defaults for webhook injection.
 const (
-	ProjectedVolumeName     = "thalassa-wif"
-	ProjectedTokenMountPath = "/var/run/secrets/thalassa"
+	ProjectedVolumePrefix   = "thalassa-wif-"
+	ProjectedTokenMountRoot = "/var/run/secrets/thalassa"
 	ProjectedTokenPath      = "token"
-	DefaultSubjectTokenFile = ProjectedTokenMountPath + "/" + ProjectedTokenPath
 )
 
 // FinalizerName is added to opted-in ServiceAccounts (annotation path) and bindings.
@@ -73,4 +66,5 @@ const (
 	LabelKubernetesClusterID = "kubernetes_cluster_id"
 	LabelK8sNamespace        = "thalassa.cloud/k8s-namespace"
 	LabelK8sServiceAccount   = "thalassa.cloud/k8s-service-account"
+	LabelK8sBinding          = "thalassa.cloud/k8s-workload-identity-binding"
 )

@@ -27,13 +27,14 @@ func NormalizeIssuer(issuer string) string {
 	return strings.TrimSuffix(strings.TrimSpace(issuer), "/")
 }
 
-// ResourceKey is a stable id for controller-owned Thalassa resources.
-// Hash input: kubernetes\n<ns>/<sa>\n<subject>\n<normalized issuer>
-func ResourceKey(namespace, saName, subject, issuer string) string {
+// ResourceKey is a stable ID for controller-owned Thalassa resources.
+// Hash input: kubernetes\n<ns>/<sa>\n<binding>\n<subject>\n<normalized issuer>
+func ResourceKey(namespace, saName, bindingName, subject, issuer string) string {
 	repo := strings.TrimSpace(namespace) + "/" + strings.TrimSpace(saName)
 	sum := sha256.Sum256([]byte(
 		strings.ToLower(ValueVCSKubernetes) + "\n" +
 			repo + "\n" +
+			strings.TrimSpace(bindingName) + "\n" +
 			subject + "\n" +
 			NormalizeIssuer(issuer),
 	))
@@ -41,13 +42,14 @@ func ResourceKey(namespace, saName, subject, issuer string) string {
 }
 
 // OwnershipLabels returns labels applied to Thalassa SA / FI / role binding.
-func OwnershipLabels(key, namespace, saName string) map[string]string {
+func OwnershipLabels(key, namespace, saName, bindingName string) map[string]string {
 	return map[string]string{
 		LabelManagedBy:         ValueManagedBy,
 		LabelWIFKey:            key,
 		LabelWIFVCS:            ValueVCSKubernetes,
 		LabelK8sNamespace:      namespace,
 		LabelK8sServiceAccount: saName,
+		LabelK8sBinding:        bindingName,
 	}
 }
 

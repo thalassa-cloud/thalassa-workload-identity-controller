@@ -7,9 +7,9 @@ import (
 	"github.com/thalassa-cloud/thalassa-workload-identity-controller/internal/wif"
 )
 
-// IdentityConfigMapName returns the ConfigMap name for a Kubernetes ServiceAccount.
-func IdentityConfigMapName(serviceAccountName string) string {
-	return "wif-" + strings.TrimSpace(serviceAccountName)
+// IdentityConfigMapName returns the ConfigMap name for a WorkloadIdentityBinding.
+func IdentityConfigMapName(bindingName string) string {
+	return "wif-" + strings.TrimSpace(bindingName)
 }
 
 // IdentityConfigMapData builds ConfigMap data for OIDC token exchange.

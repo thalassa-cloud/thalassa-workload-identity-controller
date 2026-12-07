@@ -58,7 +58,7 @@ spec:
             type: boolean
           identityConfigMap:
             description: |-
-              IdentityConfigMap, when true, syncs ConfigMap wif-<serviceAccountName> with
+              IdentityConfigMap, when true, syncs ConfigMap wif-<bindingName> with
               organisation-id / service-account-id (and project-id when configured) for pod mounts.
               Can also be enabled cluster-wide with --enable-identity-configmap.
             type: boolean
@@ -193,6 +193,11 @@ spec:
                 type: string
               providerID:
                 description: ProviderID is the cluster OIDC identity provider identity.
+                type: string
+              roleID:
+                description: |-
+                  RoleID is the resolved Thalassa organisation role identity.
+                  It is used to revoke the previous role binding when roleRef changes.
                 type: string
               serviceAccountID:
                 description: ServiceAccountID is the Thalassa service account identity.

@@ -35,12 +35,14 @@ func TestBuildKubernetesSubject(t *testing.T) {
 
 func TestResourceKeyStable(t *testing.T) {
 	sub := "system:serviceaccount:ns:sa"
-	a := ResourceKey("ns", "sa", sub, "https://oidc.example/")
-	b := ResourceKey("ns", "sa", sub, "https://oidc.example")
+	a := ResourceKey("ns", "sa", "binding-a", sub, "https://oidc.example/")
+	b := ResourceKey("ns", "sa", "binding-a", sub, "https://oidc.example")
 	require.Equal(t, a, b)
 	require.Len(t, a, 16)
-	c := ResourceKey("other", "sa", sub, "https://oidc.example")
+	c := ResourceKey("other", "sa", "binding-a", sub, "https://oidc.example")
 	require.NotEqual(t, a, c)
+	d := ResourceKey("ns", "sa", "binding-b", sub, "https://oidc.example")
+	require.NotEqual(t, a, d)
 }
 
 func TestParseScopes(t *testing.T) {

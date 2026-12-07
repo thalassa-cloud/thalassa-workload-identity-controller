@@ -1,6 +1,7 @@
 package podmutator
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,111 +45,122 @@ func TestOptedIn(t *testing.T) {
 	}
 }
 
-func TestIdentityFromServiceAccount(t *testing.T) {
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
-		wif.AnnotationOrganisationID:   testOrgID,
-		wif.AnnotationServiceAccountID: testSAID,
-		wif.AnnotationProjectID:        testProject,
-	}}}
-	id := IdentityFromServiceAccount(sa)
-	require.True(t, id.Complete())
-	require.Equal(t, testOrgID, id.OrganisationID)
-	require.Equal(t, testSAID, id.ServiceAccountID)
-	require.Equal(t, testProject, id.ProjectID)
-	require.False(t, IdentityFromServiceAccount(&corev1.ServiceAccount{}).Complete())
+func TestBindingSelectionsFromPod(t *testing.T) {
+	tests := []struct {
+		name       string
+		annotation string
+		want       []BindingSelection
+		wantErr    string
+	}{
+		{
+			name:       "valid and sorted",
+			annotation: `{"payments":"payments-wif","audit":"audit-wif"}`,
+			want: []BindingSelection{
+				{Alias: "audit", BindingName: "audit-wif"},
+				{Alias: "payments", BindingName: "payments-wif"},
+			},
+		},
+		{name: "missing", wantErr: "required"},
+		{name: "empty map", annotation: `{}`, wantErr: "at least one"},
+		{name: "invalid json", annotation: `{`, wantErr: "parse"},
+		{name: "duplicate alias", annotation: `{"audit":"one","audit":"two"}`, wantErr: "duplicate"},
+		{name: "invalid alias", annotation: `{"UPPER":"binding"}`, wantErr: "invalid binding alias"},
+		{name: "invalid binding", annotation: `{"alias":"UPPER"}`, wantErr: "invalid WorkloadIdentityBinding"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := basePod()
+			if tt.annotation != "" {
+				pod.Annotations = map[string]string{wif.AnnotationWIFBindings: tt.annotation}
+			}
+			got, err := BindingSelectionsFromPod(pod)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestBindingSelectionsFromPodLimitsAliases(t *testing.T) {
+	annotation := "{"
+	for i := 0; i <= maxBindingAliases; i++ {
+		if i > 0 {
+			annotation += ","
+		}
+		annotation += fmt.Sprintf("%q:%q", fmt.Sprintf("alias-%d", i), fmt.Sprintf("binding-%d", i))
+	}
+	annotation += "}"
+	pod := basePod()
+	pod.Annotations = map[string]string{wif.AnnotationWIFBindings: annotation}
+
+	_, err := BindingSelectionsFromPod(pod)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "maximum")
 }
 
 func TestMutatePod(t *testing.T) {
-	id := Identity{OrganisationID: testOrgID, ServiceAccountID: testSAID, ProjectID: testProject}
+	identities := []Identity{
+		{Alias: "audit", OrganisationID: testOrgID, ServiceAccountID: "sa-audit"},
+		{Alias: "payments", OrganisationID: testOrgID, ServiceAccountID: testSAID, ProjectID: testProject},
+	}
 
-	t.Run("incomplete identity no-op", func(t *testing.T) {
+	t.Run("injects multiple aliases", func(t *testing.T) {
 		pod := basePod()
-		require.False(t, MutatePod(pod, Identity{OrganisationID: testOrgID}, testAudience))
-	})
+		pod.Spec.InitContainers = []corev1.Container{{Name: "init", Image: "busybox"}}
+		changed, err := MutatePod(pod, identities, testAudience)
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Len(t, pod.Spec.Volumes, 2)
 
-	t.Run("empty audience no-op", func(t *testing.T) {
-		pod := basePod()
-		require.False(t, MutatePod(pod, id, ""))
-	})
-
-	t.Run("injects env volume and mount", func(t *testing.T) {
-		pod := basePod()
-		require.True(t, MutatePod(pod, id, testAudience))
-		require.Len(t, pod.Spec.Volumes, 1)
-		require.Equal(t, wif.ProjectedVolumeName, pod.Spec.Volumes[0].Name)
-		require.NotNil(t, pod.Spec.Volumes[0].Projected)
-		tok := pod.Spec.Volumes[0].Projected.Sources[0].ServiceAccountToken
-		require.Equal(t, testAudience, tok.Audience)
-		require.Equal(t, wif.ProjectedTokenPath, tok.Path)
-
-		c := pod.Spec.Containers[0]
-		require.Equal(t, testOrgID, envValue(c, wif.EnvOrganisationID))
-		require.Equal(t, testSAID, envValue(c, wif.EnvServiceAccountID))
-		require.Equal(t, testProject, envValue(c, wif.EnvProjectID))
-		require.Equal(t, wif.DefaultSubjectTokenFile, envValue(c, wif.EnvSubjectTokenFile))
-		require.Len(t, c.VolumeMounts, 1)
-		require.Equal(t, wif.ProjectedVolumeName, c.VolumeMounts[0].Name)
+		container := pod.Spec.Containers[0]
+		require.Equal(t, "sa-audit", envValue(container, "THALASSA_AUDIT_SERVICE_ACCOUNT_ID"))
+		require.Equal(t, testSAID, envValue(container, "THALASSA_PAYMENTS_SERVICE_ACCOUNT_ID"))
+		require.Equal(t, testProject, envValue(container, "THALASSA_PAYMENTS_PROJECT_ID"))
+		require.Equal(t, "/var/run/secrets/thalassa/payments/token",
+			envValue(container, "THALASSA_PAYMENTS_SUBJECT_TOKEN_FILE"))
+		require.Len(t, container.VolumeMounts, 2)
+		require.Len(t, pod.Spec.InitContainers[0].VolumeMounts, 2)
 	})
 
 	t.Run("idempotent", func(t *testing.T) {
 		pod := basePod()
-		require.True(t, MutatePod(pod, id, testAudience))
-		require.False(t, MutatePod(pod, id, testAudience))
-		require.Len(t, pod.Spec.Volumes, 1)
-		require.Len(t, pod.Spec.Containers[0].Env, 4)
+		changed, err := MutatePod(pod, identities, testAudience)
+		require.NoError(t, err)
+		require.True(t, changed)
+		changed, err = MutatePod(pod, identities, testAudience)
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Len(t, pod.Spec.Volumes, 2)
 	})
 
-	t.Run("skips project env when empty", func(t *testing.T) {
+	t.Run("rejects conflicting environment variable", func(t *testing.T) {
 		pod := basePod()
-		require.True(t, MutatePod(pod, Identity{
-			OrganisationID: testOrgID, ServiceAccountID: testSAID,
-		}, testAudience))
-		require.Empty(t, envValue(pod.Spec.Containers[0], wif.EnvProjectID))
-		require.Len(t, pod.Spec.Containers[0].Env, 3)
-	})
-
-	t.Run("init containers injected", func(t *testing.T) {
-		pod := basePod()
-		pod.Spec.InitContainers = []corev1.Container{{Name: "init", Image: "busybox"}}
-		require.True(t, MutatePod(pod, id, testAudience))
-		require.NotEmpty(t, envValue(pod.Spec.InitContainers[0], wif.EnvOrganisationID))
-		require.Len(t, pod.Spec.InitContainers[0].VolumeMounts, 1)
-	})
-
-	t.Run("preserves existing env", func(t *testing.T) {
-		pod := basePod()
-		pod.Spec.Containers[0].Env = []corev1.EnvVar{
-			{Name: wif.EnvOrganisationID, Value: "already"},
-		}
-		require.True(t, MutatePod(pod, id, testAudience))
-		require.Equal(t, "already", envValue(pod.Spec.Containers[0], wif.EnvOrganisationID))
-		require.Equal(t, testSAID, envValue(pod.Spec.Containers[0], wif.EnvServiceAccountID))
-	})
-
-	t.Run("skips volume when equivalent token exists", func(t *testing.T) {
-		exp := int64(3600)
-		pod := basePod()
-		pod.Spec.Volumes = []corev1.Volume{{
-			Name: "custom-token",
-			VolumeSource: corev1.VolumeSource{
-				Projected: &corev1.ProjectedVolumeSource{
-					Sources: []corev1.VolumeProjection{{
-						ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-							Path:              wif.ProjectedTokenPath,
-							Audience:          testAudience,
-							ExpirationSeconds: &exp,
-						},
-					}},
-				},
-			},
+		pod.Spec.Containers[0].Env = []corev1.EnvVar{{
+			Name: "THALASSA_AUDIT_SERVICE_ACCOUNT_ID", Value: "other",
 		}}
-		pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{
-			Name: "custom-token", MountPath: wif.ProjectedTokenMountPath, ReadOnly: true,
-		}}
-		require.True(t, MutatePod(pod, id, testAudience))
-		require.Len(t, pod.Spec.Volumes, 1)
-		require.Equal(t, "custom-token", pod.Spec.Volumes[0].Name)
-		require.Len(t, pod.Spec.Containers[0].VolumeMounts, 1)
+		_, err := MutatePod(pod, identities, testAudience)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "conflicts")
+	})
+
+	t.Run("rejects conflicting named volume", func(t *testing.T) {
+		pod := basePod()
+		pod.Spec.Volumes = []corev1.Volume{{Name: "thalassa-wif-audit"}}
+		_, err := MutatePod(pod, identities, testAudience)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "volume thalassa-wif-audit conflicts")
+	})
+
+	t.Run("rejects incomplete identity", func(t *testing.T) {
+		pod := basePod()
+		_, err := MutatePod(pod, []Identity{{Alias: "audit", OrganisationID: testOrgID}}, testAudience)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "incomplete")
 	})
 }
 

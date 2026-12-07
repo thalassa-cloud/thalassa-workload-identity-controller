@@ -60,6 +60,8 @@ func TestHelmTemplateWebhookOnly(t *testing.T) {
 	require.Contains(t, out, "--leader-elect=false")
 	require.Equal(t, 1, strings.Count(out, "\nkind: Deployment\n"))
 	require.Contains(t, out, "kind: MutatingWebhookConfiguration")
+	require.Contains(t, out, "resources: [\"workloadidentitybindings\"]")
+	require.NotContains(t, out, "resources: [\"serviceaccounts\"]")
 }
 
 func TestHelmTemplateInclusterBoth(t *testing.T) {
